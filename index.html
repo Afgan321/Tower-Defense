@@ -1,0 +1,746 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototipe Tower Defense</title>
+<meta name="description" content="Game tower defense yang bisa dimainkan di browser. Pemain menempatkan Character (Police, Medic, Detective, Sonic) dan Tower Containment untuk menahan 8 wave musuh khusus: Parasite, Thief, Disruptor. Tampilan peta gelap bergaya monitor fasilitas, kontrol sentuh dan klik.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+  body{margin:0}
+  /* Konsep layout: satu layar game portrait (peta di atas, kontrol + panel info di bawah) */
+  :root{
+    color-scheme: dark;
+    --bg:#0e1820;
+    --panel:#15232d;
+    --panel2:#1b2d39;
+    --line:#2b4050;
+    --fg:#e6eef3;
+    --muted:#8fa5b2;
+    --money:#f2b84b;
+    --danger:#e5645a;
+    --ok:#55c79b;
+    --accent:#4fd1e0;
+    --display:'Space Grotesk',system-ui,-apple-system,'Segoe UI',sans-serif;
+    --body:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{
+    background:var(--bg);
+    color:var(--fg);
+    font-family:var(--body);
+    font-size:14px;
+    line-height:1.45;
+    padding-block:16px 32px;
+    padding-left:max(16px,env(safe-area-inset-left,0px));
+    padding-right:max(16px,env(safe-area-inset-right,0px));
+  }
+  .app{max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+  h1{font-family:var(--display);font-weight:700;font-size:20px;margin:0;letter-spacing:-0.01em;text-wrap:balance}
+  .sub{margin:2px 0 0;color:var(--muted);font-size:13px}
+  .hud{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+  .stat .l{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+  .stat .v{display:block;font-family:var(--display);font-weight:700;font-size:20px;font-variant-numeric:tabular-nums}
+  #vMoney{color:var(--money)}
+  #vLives{color:var(--ok)}
+  .stage{position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#101e17}
+  canvas{display:block;width:100%;aspect-ratio:360/520;touch-action:manipulation;cursor:crosshair}
+  .overlay{position:absolute;inset:0;background:rgba(8,14,19,.82);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px}
+  .overlay[hidden]{display:none}
+  .overlay h2{font-family:var(--display);font-size:24px;margin:0}
+  .overlay p{margin:0;color:var(--muted);max-width:30ch}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  button{font:inherit;color:var(--fg);cursor:pointer}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .btn{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 14px;font-weight:600;min-height:40px}
+  .btn.primary{background:var(--accent);color:#06222a;border-color:var(--accent)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .status{min-height:20px;color:var(--muted);font-size:13px;margin:0}
+  .tray{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+  .unit{display:grid;grid-template-columns:1fr auto;gap:2px 8px;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-width:0;border-left-width:4px}
+  .unit .n{font-weight:600}
+  .unit .c{color:var(--money);font-variant-numeric:tabular-nums;font-weight:600}
+  .unit .t{grid-column:1/-1;font-size:12px;color:var(--muted)}
+  .unit.sel{background:var(--panel2);box-shadow:0 0 0 2px var(--accent)}
+  .unit.poor{opacity:.5}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .card h3{font-family:var(--display);font-size:14px;margin:0 0 8px;letter-spacing:.02em}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:6px 6px 6px 0;border-top:1px solid var(--line);vertical-align:top}
+  th{font-weight:500;color:var(--muted);border-top:0;font-size:12px}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+  .note{color:var(--muted);font-size:12px;margin:8px 0 0}
+  .note b{color:var(--fg);font-weight:600}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <header>
+    <h1>Prototipe Tower Defense</h1>
+    <p class="sub">Tes loop inti: musuh khusus, pilih counter, atur uang.</p>
+  </header>
+
+  <div class="hud" aria-live="polite">
+    <div class="stat"><span class="l">Uang</span><span class="v" id="vMoney">0</span></div>
+    <div class="stat"><span class="l">Nyawa</span><span class="v" id="vLives">0</span></div>
+    <div class="stat"><span class="l">Wave</span><span class="v" id="vWave">0/8</span></div>
+  </div>
+
+  <div class="stage">
+    <canvas id="cv" aria-label="Peta permainan"></canvas>
+    <div class="overlay" id="overlay" hidden>
+      <h2 id="ovTitle"></h2>
+      <p id="ovText"></p>
+      <button class="btn primary" id="ovBtn">Main lagi</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <button class="btn primary" id="btnWave">Mulai wave 1</button>
+    <button class="btn" id="btnSpeed">Kecepatan x1</button>
+    <button class="btn" id="btnReset">Ulang</button>
+  </div>
+  <p class="status" id="status" aria-live="polite">Pilih unit, lalu tap peta. Character di area rumput, Tower di titik cincin.</p>
+
+  <div class="tray" id="tray"></div>
+
+  <div class="card">
+    <h3>Kartu counter</h3>
+    <table>
+      <tr><th>Musuh</th><th>Masalah yang dibuat</th><th>Counter</th></tr>
+      <tr><td><span class="dot" style="background:#d36bd6"></span>PARASITE</td><td>Menempel di Tower dan membuatnya stun berkala</td><td>Medic</td></tr>
+      <tr><td><span class="dot" style="background:#f2b84b"></span>THIEF</td><td>Kamuflase dan mencuri uang saat sampai di base</td><td>Police, Detective</td></tr>
+      <tr><td><span class="dot" style="background:#e5645a"></span>DISRUPTOR</td><td>Membuat Tower ketakutan dan lari dari posisinya</td><td>Police</td></tr>
+    </table>
+    <p class="note">Sonic belum punya spesialisasi counter di GDD, jadi di sini hanya serangan AoE biasa. PARASITE dan DISRUPTOR baru punya satu counter, target GDD minimal dua.</p>
+  </div>
+
+  <div class="card">
+    <h3>Yang masih placeholder</h3>
+    <p class="note" style="margin-top:0">Harga, HP, reward, jumlah wave, nyawa, dan kondisi menang/kalah dibuat sementara supaya bisa dites. GDD belum menentukannya. Tactical (MERGE, EVO, DIY, GAMBLE, SUMMONED) belum dimasukkan. Musuh <b>Grunt</b> abu-abu hanya pengisi wave.</p>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ============ DATA DASAR ============ */
+
+  // Ukuran dunia game (koordinat "logis"), nanti di-scale otomatis ke layar
+  var W = 360, H = 520;
+
+  // Titik-titik jalur musuh (zig-zag dari atas ke bawah)
+  var PATH = [[-20,50],[310,50],[310,150],[50,150],[50,250],[310,250],[310,350],[50,350],[50,450],[200,450],[200,545]];
+
+  // Titik penempatan Tower (fixed placement points)
+  var PADS = [{x:180,y:100},{x:180,y:200},{x:180,y:300},{x:180,y:400},{x:290,y:490}];
+
+  // Warna dipakai di canvas
+  var C = {
+    grass:'#13261c', path:'#2c3a42', pathEdge:'#1e2a31', dash:'#41535d',
+    pad:'#4fd1e0', text:'#e6eef3', hp:'#55c79b', hpBg:'#0b1218'
+  };
+
+  // Data unit. Semua angka di sini cuma placeholder buat ngetes ya
+  var DEF = {
+    police:      {key:'police', name:'Police', kind:'char', letter:'P', cost:100, range:80, dmg:14, rate:0.7, camo:true, guard:90, color:'#5b8def',
+                  tag:'Counter: THIEF, DISRUPTOR'},
+    medic:       {key:'medic', name:'Medic', kind:'char', letter:'M', cost:80, range:85, rate:1.2, clean:true, color:'#55c79b',
+                  tag:'Counter: PARASITE'},
+    detective:   {key:'detective', name:'Detective', kind:'char', letter:'D', cost:90, range:90, dmg:6, rate:0.9, detect:true, color:'#b79af0',
+                  tag:'Counter: THIEF (mendeteksi)'},
+    sonic:       {key:'sonic', name:'Sonic', kind:'char', letter:'S', cost:120, range:85, dmg:10, rate:1.1, aoe:34, color:'#4fd1e0',
+                  tag:'Serangan suara AoE'},
+    containment: {key:'containment', name:'Containment', kind:'tower', letter:'C', cost:150, range:70, rate:5, value:25, color:'#f0883e',
+                  tag:'Tower: tangkap musuh jadi uang'}
+  };
+  var ORDER = ['police','medic','detective','sonic','containment'];
+
+  // Data musuh (hp dikali faktor wave)
+  var ED = {
+    grunt:     {hp:40, spd:38, rew:8,  color:'#c3ccd2', r:6},
+    parasite:  {hp:30, spd:44, rew:15, color:'#d36bd6', r:6},
+    thief:     {hp:35, spd:50, rew:20, color:'#f2b84b', r:6},
+    disruptor: {hp:70, spd:34, rew:20, color:'#e5645a', r:8}
+  };
+
+  // Susunan tiap wave (placeholder)
+  var WAVES = [
+    {grunt:8},
+    {grunt:6, thief:3},
+    {grunt:5, parasite:4},
+    {grunt:5, disruptor:3},
+    {grunt:4, thief:4, parasite:4},
+    {grunt:4, thief:3, parasite:4, disruptor:3},
+    {grunt:6, thief:4, parasite:4, disruptor:4},
+    {grunt:8, thief:5, parasite:5, disruptor:5}
+  ];
+
+  var START_MONEY = 300, START_LIVES = 10, THIEF_STEAL = 30;
+
+  /* ============ HITUNG JALUR ============ */
+
+  // Hitung panjang tiap segmen biar gampang cari posisi musuh dari jarak tempuh
+  var segs = [], total = 0;
+  for (var i = 0; i < PATH.length - 1; i++) {
+    var a = PATH[i], b = PATH[i + 1];
+    var len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    segs.push({x1:a[0], y1:a[1], x2:b[0], y2:b[1], len:len, start:total});
+    total += len;
+  }
+  var LEAK_D = total - 45; // musuh dianggap sampai base di jarak ini
+
+  function posAt(d) {
+    if (d <= 0) return {x:PATH[0][0], y:PATH[0][1]};
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      if (d <= s.start + s.len) {
+        var t = (d - s.start) / s.len;
+        return {x:s.x1 + (s.x2 - s.x1) * t, y:s.y1 + (s.y2 - s.y1) * t};
+      }
+    }
+    var l = PATH[PATH.length - 1];
+    return {x:l[0], y:l[1]};
+  }
+
+  // Jarak titik ke jalur terdekat (buat ngecek boleh taruh Character atau nggak)
+  function distToPath(x, y) {
+    var m = 1e9;
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i], dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+      var t = ((x - s.x1) * dx + (y - s.y1) * dy) / (s.len * s.len);
+      t = Math.max(0, Math.min(1, t));
+      m = Math.min(m, Math.hypot(x - (s.x1 + dx * t), y - (s.y1 + dy * t)));
+    }
+    return m;
+  }
+
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+  /* ============ STATE GAME ============ */
+
+  var S;            // semua state game
+  var selected = null;   // unit yang lagi dipilih dari tray
+  var P = {x:0, y:0, on:false}; // posisi pointer di dunia game
+
+  function newGame() {
+    S = {
+      money:START_MONEY, lives:START_LIVES, wave:0, running:false, over:false,
+      queue:[], spawnT:0, enemies:[], units:[], towers:[], fx:[],
+      speed:1, time:0, inspect:null
+    };
+    selected = null;
+    hideOverlay();
+    setStatus('Pilih unit, lalu tap peta. Character di area rumput, Tower di titik cincin.');
+    buildTrayState();
+  }
+
+  /* ============ UI (DOM) ============ */
+
+  var $ = function (id) { return document.getElementById(id); };
+  var cv = $('cv'), ctx = cv.getContext('2d');
+  var tray = $('tray');
+  var cache = {};
+
+  function setStatus(t) { $('status').textContent = t; }
+
+  function showOverlay(title, text) {
+    $('ovTitle').textContent = title;
+    $('ovText').textContent = text;
+    $('overlay').hidden = false;
+  }
+  function hideOverlay() { $('overlay').hidden = true; }
+
+  // Bikin tombol unit di tray sekali aja
+  ORDER.forEach(function (k) {
+    var d = DEF[k];
+    var btn = document.createElement('button');
+    btn.className = 'unit';
+    btn.dataset.k = k;
+    btn.style.borderLeftColor = d.color;
+    btn.innerHTML = '<span class="n"></span><span class="c"></span><span class="t"></span>';
+    btn.querySelector('.n').textContent = d.name;
+    btn.querySelector('.c').textContent = d.cost;
+    btn.querySelector('.t').textContent = d.tag;
+    btn.addEventListener('click', function () {
+      selected = (selected === k) ? null : k;
+      buildTrayState();
+      if (selected) {
+        setStatus(d.kind === 'tower' ? 'Tap salah satu titik cincin untuk menaruh Containment.' : 'Tap area rumput untuk menaruh ' + d.name + '.');
+      }
+    });
+    tray.appendChild(btn);
+  });
+
+  function buildTrayState() {
+    var btns = tray.children;
+    for (var i = 0; i < btns.length; i++) {
+      var k = btns[i].dataset.k;
+      btns[i].classList.toggle('sel', selected === k);
+      btns[i].classList.toggle('poor', DEF[k].cost > S.money);
+    }
+  }
+
+  function updateUI() {
+    var w = S.wave + '/' + WAVES.length;
+    if (cache.money !== S.money) { cache.money = S.money; $('vMoney').textContent = Math.floor(S.money); buildTrayState(); }
+    if (cache.lives !== S.lives) { cache.lives = S.lives; $('vLives').textContent = S.lives; $('vLives').style.color = S.lives <= 3 ? 'var(--danger)' : 'var(--ok)'; }
+    if (cache.wave !== w) { cache.wave = w; $('vWave').textContent = w; }
+    var label, dis;
+    if (S.over) { label = 'Selesai'; dis = true; }
+    else if (S.running) { label = 'Wave ' + S.wave + ' berjalan'; dis = true; }
+    else { label = 'Mulai wave ' + (S.wave + 1); dis = false; }
+    if (cache.bw !== label) { cache.bw = label; $('btnWave').textContent = label; $('btnWave').disabled = dis; }
+  }
+
+  $('btnWave').addEventListener('click', startWave);
+  $('btnSpeed').addEventListener('click', function () {
+    S.speed = S.speed === 1 ? 2 : 1;
+    this.textContent = 'Kecepatan x' + S.speed;
+  });
+  $('btnReset').addEventListener('click', function () { newGame(); $('btnSpeed').textContent = 'Kecepatan x1'; });
+  $('ovBtn').addEventListener('click', function () { newGame(); $('btnSpeed').textContent = 'Kecepatan x1'; });
+
+  /* ============ EFEK VISUAL ============ */
+
+  function fxLine(x1, y1, x2, y2, color, life) { S.fx.push({k:'line', x1:x1, y1:y1, x2:x2, y2:y2, color:color, t:0, life:life || 0.15}); }
+  function fxRing(x, y, r, color, life) { S.fx.push({k:'ring', x:x, y:y, r:r, color:color, t:0, life:life || 0.35}); }
+  function fxText(x, y, text, color) { S.fx.push({k:'text', x:x, y:y, text:text, color:color, t:0, life:0.9}); }
+
+  /* ============ WAVE ============ */
+
+  function startWave() {
+    if (S.running || S.over) return;
+    S.wave++;
+    var spec = WAVES[S.wave - 1], q = [];
+    Object.keys(spec).forEach(function (type) { for (var i = 0; i < spec[type]; i++) q.push(type); });
+    // acak urutan spawn (Fisher-Yates)
+    for (var j = q.length - 1; j > 0; j--) {
+      var r = Math.floor(Math.random() * (j + 1)), tmp = q[j]; q[j] = q[r]; q[r] = tmp;
+    }
+    S.queue = q; S.spawnT = 0; S.running = true;
+    setStatus('Wave ' + S.wave + ' dimulai.');
+  }
+
+  function spawn(type) {
+    var d = ED[type], mult = 1 + 0.1 * (S.wave - 1);
+    var p = posAt(0);
+    S.enemies.push({
+      type:type, d:0, x:p.x, y:p.y, hp:d.hp * mult, maxHp:d.hp * mult, spd:d.spd, rew:d.rew,
+      state:'walk', dead:false, revealed:false, camo:false, clock:0, tower:null, pc:0, ang:0
+    });
+  }
+
+  function checkWave() {
+    if (!S.running || S.queue.length) return;
+    for (var i = 0; i < S.enemies.length; i++) { if (S.enemies[i].state === 'walk') return; }
+    S.running = false;
+    if (S.wave >= WAVES.length) {
+      S.over = true;
+      showOverlay('Menang', 'Semua ' + WAVES.length + ' wave bertahan. Sisa uang ' + Math.floor(S.money) + '.');
+      return;
+    }
+    var reward = 60 + 10 * S.wave;
+    S.money += reward;
+    setStatus('Wave ' + S.wave + ' selesai. Wave Reward +' + reward + '.');
+  }
+
+  /* ============ LOGIKA ============ */
+
+  function isCamo(e) { return e.type === 'thief' && e.camo; }
+
+  // Cari musuh terdepan (paling jauh di jalur) yang boleh diserang unit ini
+  function pickTarget(u, range, seeCamo) {
+    var best = null;
+    for (var i = 0; i < S.enemies.length; i++) {
+      var e = S.enemies[i];
+      if (e.dead || e.state !== 'walk') continue;
+      if (dist(u, e) > range) continue;
+      if (isCamo(e) && !e.revealed && !seeCamo) continue;
+      if (!best || e.d > best.d) best = e;
+    }
+    return best;
+  }
+
+  function killEnemy(e, reward) {
+    if (e.dead) return;
+    e.dead = true;
+    if (e.state === 'attach' && e.tower) e.tower.parasites = Math.max(0, e.tower.parasites - 1);
+    if (reward) { S.money += e.rew; fxText(e.x, e.y - 8, '+' + e.rew, '#f2b84b'); }
+  }
+
+  function hit(e, dmg) {
+    e.hp -= dmg;
+    if (e.hp <= 0) killEnemy(e, true);
+  }
+
+  function moveEnemy(e, dt) {
+    if (e.type === 'thief') {
+      e.clock += dt;
+      e.camo = (e.clock % 4.5) >= 1.5; // 1.5 detik kelihatan, 3 detik kamuflase
+    }
+    if (e.state === 'walk') {
+      e.d += e.spd * dt;
+      var p = posAt(e.d); e.x = p.x; e.y = p.y;
+      // PARASITE cari Tower yang dekat lalu menempel
+      if (e.type === 'parasite') {
+        for (var i = 0; i < S.towers.length; i++) {
+          var t = S.towers[i];
+          if (t.parasites < 2 && Math.hypot(t.x - e.x, t.y - e.y) < 62) {
+            e.state = 'attach'; e.tower = t; t.parasites++; e.pc = 0; e.ang = Math.random() * 6.283;
+            break;
+          }
+        }
+      }
+      // sampai base
+      if (e.state === 'walk' && e.d >= LEAK_D) {
+        e.dead = true;
+        if (e.type === 'thief') {
+          var stolen = Math.min(S.money, THIEF_STEAL);
+          S.money -= stolen;
+          fxText(200, 480, '-' + Math.floor(stolen), '#e5645a');
+          setStatus('THIEF mencuri ' + Math.floor(stolen) + ' uang.');
+        } else {
+          S.lives--;
+          setStatus('Ada musuh lolos ke base.');
+          if (S.lives <= 0) { S.lives = 0; S.over = true; S.running = false; showOverlay('Kalah', 'Base jebol di wave ' + S.wave + '.'); }
+        }
+      }
+    } else {
+      // lagi nempel di Tower: ikuti posisi Tower, stun tiap 3 detik
+      var tx = e.tower.x + Math.cos(e.ang) * 11, ty = e.tower.y + Math.sin(e.ang) * 11;
+      e.x += (tx - e.x) * Math.min(1, dt * 8);
+      e.y += (ty - e.y) * Math.min(1, dt * 8);
+      e.pc += dt;
+      if (e.pc >= 3) {
+        e.pc = 0;
+        e.tower.stun = Math.max(e.tower.stun, 1.8);
+        fxText(e.tower.x, e.tower.y - 14, 'stun', '#d36bd6');
+      }
+    }
+  }
+
+  function updateTower(t, dt) {
+    if (t.stun > 0) t.stun -= dt;
+
+    // DISRUPTOR bikin Tower takut, kecuali ada Police yang menjaga
+    var scary = null, sd = 70;
+    for (var i = 0; i < S.enemies.length; i++) {
+      var e = S.enemies[i];
+      if (e.dead || e.type !== 'disruptor' || e.state !== 'walk') continue;
+      var d = dist(t, e);
+      if (d < sd) { sd = d; scary = e; }
+    }
+    var guarded = false;
+    for (var j = 0; j < S.units.length; j++) {
+      var u = S.units[j];
+      if (u.def.guard && dist(u, t) <= u.def.guard) { guarded = true; break; }
+    }
+    t.fear = !!scary && !guarded;
+    if (t.fear) {
+      // lari menjauh sambil goyang-goyang
+      var ang = Math.atan2(t.y - scary.y, t.x - scary.x) + Math.sin(S.time * 6) * 0.8;
+      t.x = Math.max(14, Math.min(W - 14, t.x + Math.cos(ang) * 50 * dt));
+      t.y = Math.max(14, Math.min(H - 14, t.y + Math.sin(ang) * 50 * dt));
+    } else {
+      // balik ke titik asal
+      var dx = t.px - t.x, dy = t.py - t.y, dd = Math.hypot(dx, dy);
+      if (dd > 0.5) { var step = Math.min(dd, 70 * dt); t.x += dx / dd * step; t.y += dy / dd * step; }
+      else { t.x = t.px; t.y = t.py; }
+    }
+
+    // Containment menangkap musuh -> uang
+    if (t.stun > 0) return;
+    if (t.cd > 0) t.cd -= dt;
+    if (t.cd <= 0) {
+      var target = pickTarget(t, DEF.containment.range, false);
+      if (target) {
+        fxLine(t.x, t.y, target.x, target.y, '#f0883e', 0.3);
+        S.money += DEF.containment.value;
+        fxText(target.x, target.y - 8, '+' + DEF.containment.value, '#f0883e');
+        killEnemy(target, false);
+        t.cd = DEF.containment.rate;
+      }
+    }
+  }
+
+  function updateUnit(u, dt) {
+    var d = u.def;
+    if (u.cd > 0) u.cd -= dt;
+    if (u.cd > 0) return;
+
+    if (d.clean) {
+      // Medic bersihkan satu PARASITE dari Tower di sekitarnya
+      for (var i = 0; i < S.towers.length; i++) {
+        var t = S.towers[i];
+        if (t.parasites > 0 && dist(u, t) <= d.range) {
+          for (var j = 0; j < S.enemies.length; j++) {
+            var e = S.enemies[j];
+            if (!e.dead && e.state === 'attach' && e.tower === t) {
+              fxLine(u.x, u.y, t.x, t.y, '#55c79b', 0.25);
+              killEnemy(e, true);
+              u.cd = d.rate;
+              return;
+            }
+          }
+        }
+      }
+      return;
+    }
+
+    if (d.dmg) {
+      var target = pickTarget(u, d.range, !!d.camo);
+      if (!target) return;
+      u.cd = d.rate;
+      if (d.aoe) {
+        fxRing(target.x, target.y, d.aoe, d.color, 0.4);
+        for (var k = 0; k < S.enemies.length; k++) {
+          var en = S.enemies[k];
+          if (en.dead || en.state !== 'walk') continue;
+          if (isCamo(en) && !en.revealed) continue;
+          if (Math.hypot(en.x - target.x, en.y - target.y) <= d.aoe) hit(en, d.dmg);
+        }
+      } else {
+        fxLine(u.x, u.y, target.x, target.y, d.color, 0.12);
+        hit(target, d.dmg);
+      }
+    }
+  }
+
+  function step(dt) {
+    S.time += dt;
+
+    // spawn musuh satu-satu
+    if (S.running && S.queue.length) {
+      S.spawnT -= dt;
+      if (S.spawnT <= 0) { spawn(S.queue.shift()); S.spawnT = 0.9; }
+    }
+
+    // Detective membuka kamuflase THIEF di jangkauannya
+    var i, j;
+    for (i = 0; i < S.enemies.length; i++) S.enemies[i].revealed = false;
+    for (i = 0; i < S.units.length; i++) {
+      var u = S.units[i];
+      if (!u.def.detect) continue;
+      for (j = 0; j < S.enemies.length; j++) {
+        var e = S.enemies[j];
+        if (e.type === 'thief' && !e.dead && dist(u, e) <= u.def.range) e.revealed = true;
+      }
+    }
+
+    for (i = 0; i < S.enemies.length; i++) { if (!S.enemies[i].dead) moveEnemy(S.enemies[i], dt); }
+    for (i = 0; i < S.towers.length; i++) updateTower(S.towers[i], dt);
+    for (i = 0; i < S.units.length; i++) updateUnit(S.units[i], dt);
+
+    for (i = 0; i < S.fx.length; i++) S.fx[i].t += dt;
+    S.fx = S.fx.filter(function (f) { return f.t < f.life; });
+    S.enemies = S.enemies.filter(function (e) { return !e.dead; });
+    if (S.inspect) { S.inspect.t -= dt; if (S.inspect.t <= 0) S.inspect = null; }
+
+    checkWave();
+  }
+
+  /* ============ PENEMPATAN ============ */
+
+  function canPlaceChar(x, y) {
+    if (x < 12 || x > W - 12 || y < 12 || y > H - 12) return false;
+    if (distToPath(x, y) < 24) return false;
+    for (var i = 0; i < PADS.length; i++) { if (Math.hypot(PADS[i].x - x, PADS[i].y - y) < 22) return false; }
+    for (var j = 0; j < S.units.length; j++) { if (Math.hypot(S.units[j].x - x, S.units[j].y - y) < 20) return false; }
+    return true;
+  }
+
+  function freePadNear(x, y) {
+    var best = null, bd = 28;
+    for (var i = 0; i < PADS.length; i++) {
+      var taken = S.towers.some(function (t) { return t.padIndex === i; });
+      if (taken) continue;
+      var d = Math.hypot(PADS[i].x - x, PADS[i].y - y);
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+
+  function place(x, y) {
+    if (S.over) return;
+    if (!selected) {
+      // tidak ada yang dipilih: tap unit untuk lihat jangkauannya
+      var all = S.units.concat(S.towers.map(function (t) { return {x:t.x, y:t.y, def:DEF.containment}; }));
+      for (var i = 0; i < all.length; i++) {
+        if (Math.hypot(all[i].x - x, all[i].y - y) < 18) { S.inspect = {x:all[i].x, y:all[i].y, r:all[i].def.range, t:2.5}; setStatus(all[i].def.name + ': ' + all[i].def.tag); return; }
+      }
+      return;
+    }
+    var d = DEF[selected];
+    if (S.money < d.cost) { setStatus('Uang kurang untuk ' + d.name + ' (butuh ' + d.cost + ').'); return; }
+
+    if (d.kind === 'tower') {
+      var pi = freePadNear(x, y);
+      if (pi === null) { setStatus('Tower hanya bisa di titik cincin yang masih kosong.'); return; }
+      S.money -= d.cost;
+      S.towers.push({padIndex:pi, px:PADS[pi].x, py:PADS[pi].y, x:PADS[pi].x, y:PADS[pi].y, stun:0, parasites:0, fear:false, cd:d.rate});
+      setStatus('Containment dipasang.');
+    } else {
+      if (!canPlaceChar(x, y)) { setStatus('Tidak bisa di sini. Pilih area rumput yang kosong, jauh dari jalur.'); return; }
+      S.money -= d.cost;
+      S.units.push({def:d, x:x, y:y, cd:0});
+      setStatus(d.name + ' dipasang.');
+    }
+    buildTrayState();
+  }
+
+  function toWorld(ev) {
+    var r = cv.getBoundingClientRect();
+    return {x:(ev.clientX - r.left) / r.width * W, y:(ev.clientY - r.top) / r.height * H};
+  }
+  cv.addEventListener('pointerdown', function (ev) { var p = toWorld(ev); P.x = p.x; P.y = p.y; P.on = true; place(p.x, p.y); });
+  cv.addEventListener('pointermove', function (ev) { var p = toWorld(ev); P.x = p.x; P.y = p.y; P.on = true; });
+  cv.addEventListener('pointerleave', function () { P.on = false; });
+
+  /* ============ GAMBAR ============ */
+
+  var dpr = 1, scale = 1;
+  function resize() {
+    var r = cv.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    scale = r.width / W;
+    cv.width = Math.round(r.width * dpr);
+    cv.height = Math.round(r.height * dpr);
+  }
+  window.addEventListener('resize', resize);
+
+  function strokePath() {
+    ctx.beginPath();
+    ctx.moveTo(PATH[0][0], PATH[0][1]);
+    for (var i = 1; i < PATH.length; i++) ctx.lineTo(PATH[i][0], PATH[i][1]);
+    ctx.stroke();
+  }
+
+  function ring(x, y, r, color, width, dash) {
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832);
+    ctx.strokeStyle = color; ctx.lineWidth = width || 1;
+    ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  function drawTower(t) {
+    var d = DEF.containment;
+    ring(t.x, t.y, d.range, 'rgba(240,136,62,0.18)', 1);
+    ctx.fillStyle = t.stun > 0 ? '#5d6b74' : d.color;
+    ctx.fillRect(t.x - 9, t.y - 9, 18, 18);
+    ctx.fillStyle = '#1a1006'; ctx.font = '700 11px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('C', t.x, t.y + 0.5);
+    // lingkaran cooldown tangkap
+    if (t.stun <= 0 && t.cd > 0) {
+      ctx.beginPath(); ctx.arc(t.x, t.y, 13, -1.5708, -1.5708 + 6.2832 * (1 - t.cd / d.rate));
+      ctx.strokeStyle = '#f0883e'; ctx.lineWidth = 2; ctx.stroke();
+    }
+    if (t.fear) { ctx.fillStyle = '#e5645a'; ctx.font = '700 13px Inter, sans-serif'; ctx.fillText('!', t.x + 13, t.y - 12); }
+    if (t.stun > 0) { ctx.fillStyle = '#d36bd6'; ctx.font = '600 10px Inter, sans-serif'; ctx.fillText('STUN', t.x, t.y - 16); }
+  }
+
+  function drawUnit(u) {
+    var d = u.def;
+    if (d.guard) ring(u.x, u.y, d.guard, 'rgba(91,141,239,0.22)', 1, [3, 4]);
+    ctx.beginPath(); ctx.arc(u.x, u.y, 9, 0, 6.2832);
+    ctx.fillStyle = d.color; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#0e1820'; ctx.stroke();
+    ctx.fillStyle = '#0e1820'; ctx.font = '700 11px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(d.letter, u.x, u.y + 0.5);
+  }
+
+  function drawEnemy(e) {
+    var d = ED[e.type];
+    var alpha = 1;
+    if (isCamo(e)) alpha = e.revealed ? 0.7 : 0.18;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath(); ctx.arc(e.x, e.y, d.r, 0, 6.2832);
+    ctx.fillStyle = d.color; ctx.fill();
+    if (isCamo(e) && e.revealed) { ctx.strokeStyle = '#b79af0'; ctx.lineWidth = 2; ctx.stroke(); }
+    ctx.globalAlpha = 1;
+    if (e.state === 'walk' && (!isCamo(e) || e.revealed) && e.hp < e.maxHp) {
+      ctx.fillStyle = C.hpBg; ctx.fillRect(e.x - 8, e.y - d.r - 5, 16, 3);
+      ctx.fillStyle = C.hp; ctx.fillRect(e.x - 8, e.y - d.r - 5, 16 * Math.max(0, e.hp / e.maxHp), 3);
+    }
+  }
+
+  function draw() {
+    ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+    ctx.fillStyle = C.grass; ctx.fillRect(0, 0, W, H);
+
+    // jalur
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = C.pathEdge; ctx.lineWidth = 34; strokePath();
+    ctx.strokeStyle = C.path; ctx.lineWidth = 28; strokePath();
+    ctx.strokeStyle = C.dash; ctx.lineWidth = 1.5; ctx.setLineDash([6, 10]); strokePath(); ctx.setLineDash([]);
+
+    // base
+    ctx.fillStyle = '#1c3342'; ctx.fillRect(170, 490, 60, 30);
+    ctx.strokeStyle = C.pad; ctx.lineWidth = 2; ctx.strokeRect(170, 490, 60, 30);
+    ctx.fillStyle = C.text; ctx.font = '600 11px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('BASE', 200, 505);
+
+    // titik penempatan Tower
+    var towerMode = selected && DEF[selected].kind === 'tower';
+    for (var i = 0; i < PADS.length; i++) {
+      var taken = S.towers.some(function (t) { return t.padIndex === i; });
+      if (taken) continue;
+      ring(PADS[i].x, PADS[i].y, 14, towerMode ? C.pad : 'rgba(79,209,224,0.35)', towerMode ? 2 : 1.5, [4, 4]);
+    }
+
+    // Tower, Character
+    S.towers.forEach(drawTower);
+    S.units.forEach(drawUnit);
+
+    // musuh
+    S.enemies.forEach(drawEnemy);
+
+    // jangkauan unit yang di-inspect
+    if (S.inspect) ring(S.inspect.x, S.inspect.y, S.inspect.r, 'rgba(230,238,243,0.5)', 1.5);
+
+    // bayangan penempatan
+    if (selected && P.on && !S.over) {
+      var d = DEF[selected], gx = P.x, gy = P.y, ok;
+      if (d.kind === 'tower') {
+        var pi = freePadNear(P.x, P.y);
+        ok = pi !== null && S.money >= d.cost;
+        if (pi !== null) { gx = PADS[pi].x; gy = PADS[pi].y; }
+      } else {
+        ok = canPlaceChar(P.x, P.y) && S.money >= d.cost;
+      }
+      ring(gx, gy, d.range, ok ? 'rgba(85,199,155,0.7)' : 'rgba(229,100,90,0.7)', 1.5, [5, 4]);
+      ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.arc(gx, gy, 9, 0, 6.2832); ctx.fillStyle = d.color; ctx.fill(); ctx.globalAlpha = 1;
+    }
+
+    // efek
+    S.fx.forEach(function (f) {
+      var k = f.t / f.life;
+      ctx.globalAlpha = 1 - k;
+      if (f.k === 'line') { ctx.beginPath(); ctx.moveTo(f.x1, f.y1); ctx.lineTo(f.x2, f.y2); ctx.strokeStyle = f.color; ctx.lineWidth = 2; ctx.stroke(); }
+      else if (f.k === 'ring') { ring(f.x, f.y, f.r * (0.4 + 0.6 * k), f.color, 2); }
+      else { ctx.fillStyle = f.color; ctx.font = '700 11px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(f.text, f.x, f.y - 14 * k); }
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  /* ============ LOOP UTAMA ============ */
+
+  var last = performance.now();
+  function frame(now) {
+    var dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+    if (!S.over) step(dt * S.speed);
+    draw();
+    updateUI();
+    requestAnimationFrame(frame);
+  }
+
+  newGame();
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
